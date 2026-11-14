@@ -26,6 +26,7 @@
       <div class="top-actions">
         <span class="save-status" id="save-status"><span class="save-dot"></span><span id="save-status-label">Session project</span></span>
         <button class="icon-button header-icon" id="help-button" aria-label="Getting started" title="Getting started">?</button>
+        <button class="icon-button header-icon" id="settings-button" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.6 2.8-.2-.1a1.7 1.7 0 0 0-1.8.2l-.2.1h-3.2l-.1-.2a1.7 1.7 0 0 0-1.5-1.1h-.3l-2.8-1.6.1-.2a1.7 1.7 0 0 0-.2-1.8l-.1-.2v-3.2l.2-.1a1.7 1.7 0 0 0 1.1-1.5v-.3l1.6-2.8.2.1a1.7 1.7 0 0 0 1.8-.2l.2-.1h3.2l.1.2a1.7 1.7 0 0 0 1.5 1.1h.3l2.8 1.6-.1.2a1.7 1.7 0 0 0 .2 1.8l.1.2v3.2z"/></svg></button>
         <button class="icon-button header-icon" id="notifications-button" aria-label="Notifications" title="Notifications">♧</button>
         <span class="profile-avatar" aria-label="Artist profile" title="Artist profile">A</span>
         <button class="button button-quiet" id="import-project" title="Open an Animatix project">Open project</button>
@@ -130,18 +131,19 @@
         </div>
         <div class="tool-divider"></div>
         <button id="onion-toggle" class="toggle-row" aria-pressed="true">
-          <span class="onion-icon" aria-hidden="true">◉</span>
+          <span class="onion-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.5c4.7 0 8.5 3.8 8.5 8.5s-3.8 8.5-8.5 8.5-8.5-3.8-8.5-8.5 3.8-8.5 8.5-8.5Z"/><circle cx="12" cy="12" r="3.2"/><path d="M12 6.7v1.5m5.8 3.8h-1.5m-4.3 5.8v-1.5m-5.8-4.3h1.5"/></svg></span>
           <span class="toggle-copy"><strong>Onion skin</strong><small>Previous frame overlay</small></span>
           <span class="toggle-switch"><span></span></span>
         </button>
         <div class="onion-settings">
           <label class="section-label" for="onion-previous">PREVIOUS FRAMES <span id="onion-previous-value">1</span></label>
-          <input id="onion-previous" class="range-input" type="range" min="0" max="4" value="1">
+          <input id="onion-previous" class="range-input" type="range" min="0" max="3" value="1">
           <label class="section-label compact-label" for="onion-next">FUTURE FRAMES <span id="onion-next-value">0</span></label>
-          <input id="onion-next" class="range-input" type="range" min="0" max="4" value="0">
+          <input id="onion-next" class="range-input" type="range" min="0" max="3" value="0">
           <label class="section-label compact-label" for="onion-opacity">TRANSPARENCY <span id="onion-opacity-value">20%</span></label>
           <input id="onion-opacity" class="range-input" type="range" min="5" max="60" value="20">
-          <label class="onion-tint-label">Tint <input id="onion-tint" type="color" value="#ff6f91" aria-label="Onion skin tint"></label>
+          <label class="onion-tint-label">Previous tint <input id="onion-tint" type="color" value="#ff6f91" aria-label="Previous frame tint"></label>
+          <label class="onion-tint-label">Future tint <input id="onion-next-tint" type="color" value="#6d9cff" aria-label="Future frame tint"></label>
         </div>
         <div class="tool-hint"><span class="hint-icon">i</span> Draw on the canvas. Use <kbd>⌘ Z</kbd> to undo.</div>
       </aside>
@@ -151,6 +153,7 @@
         <div class="canvas-toolbar">
           <div class="canvas-breadcrumb"><span>CANVAS</span><span class="breadcrumb-slash">/</span><span id="canvas-frame-label">FRAME 01</span></div>
           <div class="canvas-actions">
+            <button class="icon-button draw-lock-button" id="draw-lock-button" aria-label="Draw Lock Mode off" aria-pressed="false" title="Draw Lock Mode (D)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z"/><path d="m14 7 3 3"/></svg><span>D</span></button>
             <button class="icon-button" id="undo-button" aria-label="Undo" title="Undo (⌘Z)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-2"/></svg></button>
             <button class="icon-button" id="redo-button" aria-label="Redo" title="Redo (⌘⇧Z)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h2"/></svg></button>
             <span class="toolbar-divider"></span>
@@ -187,7 +190,7 @@
     </main>
     <section class="timeline" aria-label="Animation timeline">
       <div class="timeline-top">
-        <div class="timeline-title"><span class="timeline-icon">▤</span><strong>Timeline</strong><span class="frame-count" id="frame-count">1 frame</span></div>
+        <div class="timeline-title"><span class="timeline-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/><path d="M7 3v4m5 3v4m5 3v4"/></svg></span><strong>Timeline</strong><span class="frame-count" id="frame-count">1 frame</span></div>
         <div class="timeline-controls">
           <div class="playback-controls">
             <button class="playback-button" id="play-button" aria-label="Play animation" title="Play (Space)">
@@ -196,6 +199,11 @@
             <button class="playback-button" id="pause-button" aria-label="Pause animation" title="Pause" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h3v14H8zM15 5h3v14h-3z"/></svg>
             </button>
+            <button class="playback-button loop-button" id="loop-button" aria-pressed="false" aria-label="Loop playback off" title="Loop off"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></svg></button>
+          </div>
+          <div class="timeline-view-switch" role="group" aria-label="Timeline view">
+            <button type="button" class="timeline-view-button active" data-view="time" aria-pressed="true">Time View</button>
+            <button type="button" class="timeline-view-button" data-view="frames" aria-pressed="false">Frame View</button>
           </div>
           <span class="control-separator"></span>
           <label class="fps-control" for="fps-input">FPS <input id="fps-input" type="number" min="1" max="24" value="12"><span>fps</span></label>
@@ -203,10 +211,17 @@
           <button class="button button-quiet add-frame-button" id="add-frame"><span>＋</span> Add frame</button>
         </div>
       </div>
-      <div class="frames-viewport">
-        <div class="frame-track" id="frame-track" aria-label="Animation frames"></div>
+      <div class="timeline-scroll" id="timeline-scroll">
+        <div class="time-view-content" id="time-view-content">
+          <div class="time-ruler" id="time-ruler" aria-label="Timeline time ruler"></div>
+          <div class="time-track" id="time-track" aria-label="Animation frames on time track"></div>
+          <div class="timeline-playhead" id="timeline-playhead" role="slider" aria-label="Playhead" aria-valuemin="0" aria-valuenow="0" tabindex="0"><span></span></div>
+        </div>
+        <div class="frames-viewport" id="frames-viewport" hidden>
+          <div class="frame-track" id="frame-track" aria-label="Animation frames"></div>
+        </div>
       </div>
-      <div class="timeline-bottom"><div class="timeline-tip"><span>⌘</span> Click to select · Shift-click for multiple · Drag to reorder · Right-click for frame options</div>
+      <div class="timeline-bottom"><div class="timeline-tip"><span id="animation-length">0.1 s total</span> · Drag the playhead to scrub · Drag frame edges to adjust timing</div>
         <div class="timeline-tools"><button class="mini-button" id="command-button-timeline" title="Quick actions (⌘K)">⌘K</button><button class="mini-button" id="shortcuts-button" title="Keyboard shortcuts">⌨ Shortcuts</button></div>
       </div>
     </section>
@@ -222,12 +237,13 @@
     </div>
     <dialog id="shortcuts-dialog" class="shortcuts-dialog">
       <div class="dialog-heading"><strong>Keyboard shortcuts</strong><button id="close-shortcuts" class="mini-button" aria-label="Close">×</button></div>
-      <div class="shortcut-list"><span>Play / pause</span><kbd>Space</kbd><span>Brush</span><kbd>B</kbd><span>Pencil</span><kbd>P</kbd><span>Eraser</span><kbd>E</kbd><span>Eyedropper</span><kbd>I</kbd><span>Hand / pan</span><kbd>H</kbd><span>Zoom in / out</span><kbd>+ / −</kbd><span>Fit canvas</span><kbd>0</kbd><span>Quick actions</span><kbd>⌘ K</kbd><span>Undo / redo</span><kbd>⌘ Z / ⇧ ⌘ Z</kbd><span>Duplicate frame</span><kbd>⌘ D</kbd><span>New frame</span><kbd>F</kbd></div>
+      <div class="shortcut-list"><span>Play / pause</span><kbd>Space</kbd><span>Draw Lock Mode</span><kbd id="draw-lock-shortcut-label">D</kbd><span>Brush</span><kbd>B</kbd><span>Pencil</span><kbd>P</kbd><span>Eraser</span><kbd>E</kbd><span>Eyedropper</span><kbd>I</kbd><span>Hand / pan</span><kbd>H</kbd><span>Zoom in / out</span><kbd>+ / −</kbd><span>Fit canvas</span><kbd>0</kbd><span>Quick actions</span><kbd>⌘ K</kbd><span>Undo / redo</span><kbd>⌘ Z / ⇧ ⌘ Z</kbd><span>Duplicate frame</span><kbd>⌘ D</kbd><span>New frame</span><kbd>F</kbd></div>
     </dialog>
     <dialog id="command-dialog" class="command-dialog">
       <div class="command-search"><span>⌕</span><input id="command-search" type="search" placeholder="Search tools and actions…" aria-label="Search commands"><kbd>ESC</kbd></div>
       <div class="command-list" id="command-list">
         <button data-command="brush"><span>Brush tool</span><kbd>B</kbd></button><button data-command="pencil"><span>Pencil tool</span><kbd>P</kbd></button><button data-command="hand"><span>Hand / pan tool</span><kbd>H</kbd></button>
+        <button data-command="draw-lock"><span>Toggle Draw Lock Mode</span><kbd>D</kbd></button><button data-command="settings"><span>Studio settings</span><kbd></kbd></button>
         <button data-command="add-frame"><span>Add new frame</span><kbd>F</kbd></button><button data-command="play"><span>Play / pause animation</span><kbd>Space</kbd></button>
         <button data-command="fit"><span>Fit canvas to screen</span><kbd>0</kbd></button><button data-command="export"><span>Export project</span><kbd></kbd></button>
         <button data-command="shortcuts"><span>Keyboard shortcuts</span><kbd>?</kbd></button>
@@ -238,6 +254,47 @@
       <p class="welcome-copy">A focused workspace for sketching, shaping, and bringing motion to life.</p>
       <div class="welcome-steps"><div><span>01</span><strong>Choose a tool</strong><small>Pick a brush or shape from the left rail.</small></div><div><span>02</span><strong>Make a frame</strong><small>Draw on the stage, then add your next frame.</small></div><div><span>03</span><strong>Find your rhythm</strong><small>Preview with Space and export when ready.</small></div></div>
       <button class="button button-primary welcome-dismiss" id="close-welcome">Start creating <span>→</span></button>
+    </dialog>
+    <dialog id="settings-dialog" class="settings-dialog">
+      <div class="dialog-heading"><div><strong>Studio settings</strong><small>Make the workspace yours</small></div><button id="close-settings" class="mini-button" aria-label="Close settings">×</button></div>
+      <div class="settings-grid">
+        <section class="settings-group"><h3>Editor</h3>
+          <label class="settings-option"><span>Auto-save</span><input id="setting-autosave" type="checkbox" checked></label>
+          <label class="settings-option"><span>Appearance</span><select id="setting-theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+          <label class="settings-option"><span>Show canvas grid</span><input id="setting-grid" type="checkbox" checked></label>
+          <label class="settings-option"><span>Snap to grid</span><input id="setting-snap" type="checkbox"></label>
+          <label class="settings-option"><span>Default canvas size</span><select id="setting-canvas-size"><option value="960x540">960 × 540 · HD</option><option value="1280x720">1280 × 720</option><option value="720x720">720 × 720 · Square</option></select></label>
+          <label class="settings-option"><span>Language</span><select id="setting-language"><option value="en">English</option></select></label>
+        </section>
+        <section class="settings-group"><h3>Drawing</h3>
+          <label class="settings-option"><span>Draw Lock Mode <kbd>D</kbd></span><input id="setting-draw-lock" type="checkbox"></label>
+          <label class="settings-option"><span>Brush smoothing</span><input id="setting-smoothing" type="range" min="0" max="100" value="20"></label>
+          <label class="settings-option"><span>Cursor size preview</span><input id="setting-cursor-preview" type="checkbox" checked></label>
+          <label class="settings-option"><span>Pressure simulation</span><input id="setting-pressure" type="checkbox"></label>
+          <label class="settings-option"><span>Restore last tool</span><input id="setting-last-tool" type="checkbox"></label>
+        </section>
+        <section class="settings-group"><h3>Animation</h3>
+          <label class="settings-option"><span>Default FPS</span><select id="setting-fps"><option>8</option><option>12</option><option>15</option><option>24</option></select></label>
+          <label class="settings-option"><span>Default frame duration (ms)</span><input id="setting-duration" type="number" min="20" max="10000" step="10" value="83"></label>
+          <label class="settings-option"><span>Playback mode</span><select id="setting-playback"><option value="once">Play once</option><option value="loop">Loop continuously</option></select></label>
+          <label class="settings-option"><span>Loop preference</span><input id="setting-loop" type="checkbox"></label>
+          <label class="settings-option"><span>Onion opacity</span><input id="setting-onion-opacity" type="range" min="5" max="60" value="20"></label>
+          <label class="settings-option"><span>Previous frames</span><select id="setting-onion-previous"><option>1</option><option>2</option><option>3</option></select></label>
+          <label class="settings-option"><span>Future frames</span><select id="setting-onion-future"><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
+          <label class="settings-option"><span>Previous frame tint</span><input id="setting-onion-tint" type="color" value="#ff6f91"></label>
+          <label class="settings-option"><span>Future frame tint</span><input id="setting-onion-next-tint" type="color" value="#6d9cff"></label>
+        </section>
+        <section class="settings-group"><h3>Performance &amp; accessibility</h3>
+          <label class="settings-option"><span>Favor hardware acceleration</span><input id="setting-hardware-acceleration" type="checkbox" checked></label>
+          <label class="settings-option"><span>Low performance mode</span><input id="setting-low-performance" type="checkbox"></label>
+          <label class="settings-option"><span>Render quality</span><select id="setting-render-quality"><option value="high">High</option><option value="balanced">Balanced</option><option value="fast">Fast</option></select></label>
+          <label class="settings-option"><span>Zoom UI scaling</span><select id="setting-ui-scale"><option value="0.9">90%</option><option value="1" selected>100%</option><option value="1.1">110%</option></select></label>
+          <label class="settings-option"><span>Larger buttons</span><input id="setting-large-buttons" type="checkbox"></label>
+          <label class="settings-option"><span>Colorblind-friendly timeline</span><input id="setting-colorblind" type="checkbox"></label>
+          <label class="settings-option"><span>Draw Lock shortcut</span><input id="setting-draw-shortcut" type="text" value="D" maxlength="1" aria-label="Draw Lock keyboard shortcut"></label>
+        </section>
+      </div>
+      <p class="settings-note">Hardware acceleration is browser-managed; this preference enables or releases the canvas compositor layer. Canvas grid and snap use a 24 px spacing.</p>
     </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </div>

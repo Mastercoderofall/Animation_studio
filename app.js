@@ -1,20 +1,48 @@
 (() => {
   "use strict";
 
-  const WIDTH = 960;
-  const HEIGHT = 540;
+  let WIDTH = 960;
+  let HEIGHT = 540;
   const MAX_HISTORY = 40;
   const AUTOSAVE_KEY = "animatix-studio-autosave-v1";
+  const PREFERENCES_KEY = "animatix-studio-preferences-v1";
+  const PREFERENCES_DEFAULTS = {
+    autoSave: true, theme: "dark", showGrid: true, snapToGrid: false, canvasSize: "960x540",
+    language: "en", drawLock: false, cursorPreview: true, pressure: false, restoreTool: false,
+    fps: 12, frameDuration: 83, playbackMode: "once", loop: false, onionEnabled: true,
+    onionOpacity: 20, onionPrevious: 1, onionFuture: 0, onionTint: "#ff6f91",
+    onionNextTint: "#6d9cff", smoothing: 20, lowPerformance: false,
+    renderQuality: "high", hardwareAcceleration: true, uiScale: 1, largeButtons: false,
+    colorblind: false, drawShortcut: "d"
+  };
+  function readPreferences() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PREFERENCES_KEY) || "{}");
+      return { ...PREFERENCES_DEFAULTS, ...saved };
+    } catch (error) {
+      console.warn("Could not restore Animatix preferences.", error);
+      return { ...PREFERENCES_DEFAULTS };
+    }
+  }
+  const preferences = readPreferences();
   const drawingCanvas = document.querySelector("#drawing-canvas");
   const onionCanvas = document.querySelector("#onion-canvas");
   const drawingContext = drawingCanvas.getContext("2d");
   const onionContext = onionCanvas.getContext("2d");
   const track = document.querySelector("#frame-track");
+  const timeTrack = document.querySelector("#time-track");
+  const timeRuler = document.querySelector("#time-ruler");
+  const timeViewContent = document.querySelector("#time-view-content");
+  const timelineScroll = document.querySelector("#timeline-scroll");
+  const timelinePlayhead = document.querySelector("#timeline-playhead");
   const hint = document.querySelector("#canvas-hint");
   const brushSizeInput = document.querySelector("#brush-size");
   const brushColorInput = document.querySelector("#brush-color");
   const fpsInput = document.querySelector("#fps-input");
   const restoredProject = readAutosave();
+  const savedCanvasSize = typeof preferences.canvasSize === "string" ? preferences.canvasSize.split("x").map(Number) : [];
+  WIDTH = Number(restoredProject?.width) || savedCanvasSize[0] || WIDTH;
+  HEIGHT = Number(restoredProject?.height) || savedCanvasSize[1] || HEIGHT;
   const frames = restoredProject
     ? restoredProject.frames.map((image, index) => {
       const metadata = restoredProject.frameData?.[index] || {};
@@ -23,12 +51,12 @@
         history: [image],
         historyIndex: 0,
         name: typeof metadata.name === "string" ? metadata.name : `Frame ${String(index + 1).padStart(2, "0")}`,
-        duration: Number(metadata.duration) || 1000 / (Number(restoredProject.fps) || 12),
+        duration: Number(metadata.duration) || Number(preferences.frameDuration) || 1000 / (Number(restoredProject.fps) || 12),
         group: typeof metadata.group === "string" ? metadata.group : "",
         tag: typeof metadata.tag === "string" ? metadata.tag : ""
       };
     })
-    : [{ image: null, history: [], historyIndex: -1, name: "Frame 01", duration: 1000 / 12, group: "", tag: "" }];
+    : [{ image: null, history: [], historyIndex: -1, name: "Frame 01", duration: Number(preferences.frameDuration) || 1000 / Number(preferences.fps), group: "", tag: "" }];
   let activeFrame = 0;
   let selectedFrames = new Set([0]);
   let contextFrame = 0;
@@ -41,7 +69,17 @@
   let brushHardness = 0.7;
   let brushSmoothing = 0.2;
   let stabilizer = false;
-  let onionSkin = true;
+  let onionSkin = Boolean(preferences.onionEnabled);
+  let drawLock = Boolean(preferences.drawLock);
+  let loopPlayback = Boolean(preferences.loop || preferences.playbackMode === "loop");
+  let timelineView = "time";
+  let playheadOffset = null;
+  let cursorVisible = Boolean(preferences.cursorPreview);
+  let pointerPressure = 0.5;
+  let lastPointerPosition = null;
+  let onionRenderVersion = 0;
+  let activeRenderVersion = 0;
+  const timelineScale = 540;
   let zoom = 1;
   let zoomToFit = true;
   let pan = { x: 0, y: 0 };
@@ -64,18 +102,98 @@
     fpsInput.value = String(Math.max(1, Math.min(24, Number(restoredProject.fps) || 12)));
     document.querySelector("#save-status-label").textContent = "Restored local draft";
   }
+  document.querySelector("#fps-input").value = String(Math.max(1, Math.min(24, Number(restoredProject?.fps) || Number(preferences.fps) || 12)));
+  document.querySelector("#brush-smoothing").value = String(preferences.smoothing);
+  document.querySelector("#onion-opacity").value = String(preferences.onionOpacity);
+  document.querySelector("#onion-previous").value = String(preferences.onionPrevious);
+  document.querySelector("#onion-next").value = String(preferences.onionFuture);
+  document.querySelector("#onion-tint").value = preferences.onionTint;
+  document.querySelector("#onion-next-tint").value = preferences.onionNextTint;
+  document.querySelector("#onion-toggle").setAttribute("aria-pressed", String(onionSkin));
+  brushSmoothing = Number(preferences.smoothing) / 100;
+  applyPreferencesToControls();
+  applyPreferenceAppearance();
 
   for (const canvas of [drawingCanvas, onionCanvas]) {
     canvas.width = WIDTH;
     canvas.height = HEIGHT;
   }
+  document.querySelector("#canvas-wrap").style.width = `${WIDTH}px`;
+  document.querySelector("#canvas-wrap").style.height = `${HEIGHT}px`;
+  document.querySelector(".canvas-caption > span:last-child").textContent = `${WIDTH} × ${HEIGHT} px · ${WIDTH / HEIGHT === 16 / 9 ? "16:9" : "Custom"}`;
   drawingContext.lineCap = "round";
   drawingContext.lineJoin = "round";
+  drawingContext.imageSmoothingEnabled = preferences.renderQuality !== "fast";
   onionContext.lineCap = "round";
   onionContext.lineJoin = "round";
+  onionContext.imageSmoothingEnabled = preferences.renderQuality !== "fast";
   saveHistory(frames[0]);
   renderTimeline();
   renderActiveFrame();
+
+  function persistPreferences() {
+    try {
+      localStorage.setItem(PREFERENCES_KEY, JSON.stringify(preferences));
+    } catch (error) {
+      console.error("Could not save Animatix preferences.", error);
+      showToast("Settings could not be saved in this browser.");
+    }
+  }
+
+  function applyPreferencesToControls() {
+    const values = {
+      "#setting-autosave": preferences.autoSave,
+      "#setting-theme": preferences.theme,
+      "#setting-grid": preferences.showGrid,
+      "#setting-snap": preferences.snapToGrid,
+      "#setting-canvas-size": preferences.canvasSize,
+      "#setting-language": preferences.language,
+      "#setting-draw-lock": preferences.drawLock,
+      "#setting-cursor-preview": preferences.cursorPreview,
+      "#setting-pressure": preferences.pressure,
+      "#setting-last-tool": preferences.restoreTool,
+      "#setting-fps": String(preferences.fps),
+      "#setting-duration": preferences.frameDuration,
+      "#setting-playback": preferences.playbackMode,
+      "#setting-loop": loopPlayback,
+      "#setting-low-performance": preferences.lowPerformance,
+      "#setting-render-quality": preferences.renderQuality,
+      "#setting-hardware-acceleration": preferences.hardwareAcceleration,
+      "#setting-ui-scale": String(preferences.uiScale),
+      "#setting-large-buttons": preferences.largeButtons,
+      "#setting-colorblind": preferences.colorblind,
+      "#setting-draw-shortcut": String(preferences.drawShortcut || "d").toUpperCase(),
+      "#setting-smoothing": document.querySelector("#brush-smoothing").value,
+      "#setting-onion-opacity": document.querySelector("#onion-opacity").value,
+      "#setting-onion-previous": document.querySelector("#onion-previous").value,
+      "#setting-onion-future": document.querySelector("#onion-next").value,
+      "#setting-onion-tint": document.querySelector("#onion-tint").value,
+      "#setting-onion-next-tint": document.querySelector("#onion-next-tint").value
+    };
+    for (const [selector, value] of Object.entries(values)) {
+      const input = document.querySelector(selector);
+      if (input) input[input.type === "checkbox" ? "checked" : "value"] = value;
+    }
+    document.querySelector("#loop-button").setAttribute("aria-pressed", String(loopPlayback));
+    document.querySelector("#loop-button").setAttribute("aria-label", `Loop playback ${loopPlayback ? "on" : "off"}`);
+    document.querySelector("#loop-button").title = `Loop ${loopPlayback ? "on" : "off"}`;
+    document.querySelector("#draw-lock-button")?.setAttribute("aria-pressed", String(drawLock));
+    document.querySelector("#draw-lock-button")?.classList.toggle("active", drawLock);
+    const drawShortcut = String(preferences.drawShortcut || "d").toUpperCase();
+    document.querySelector("#draw-lock-button").title = `Draw Lock Mode (${drawShortcut})`;
+    document.querySelector("#draw-lock-button span").textContent = drawShortcut;
+    document.querySelector("#draw-lock-shortcut-label").textContent = drawShortcut;
+  }
+
+  function applyPreferenceAppearance() {
+    document.body.classList.toggle("light-mode", preferences.theme === "light");
+    document.body.classList.toggle("show-grid", preferences.showGrid);
+    document.body.classList.toggle("low-performance", preferences.lowPerformance);
+    document.body.classList.toggle("large-buttons", preferences.largeButtons);
+    document.body.classList.toggle("colorblind-mode", preferences.colorblind);
+    document.body.classList.toggle("hardware-accelerated", preferences.hardwareAcceleration);
+    document.documentElement.style.zoom = String(preferences.uiScale || 1);
+  }
 
   function saveHistory(frame) {
     const snapshot = frame.image;
@@ -104,6 +222,10 @@
   }
 
   function scheduleAutosave() {
+    if (!preferences.autoSave) {
+      document.querySelector("#save-status-label").textContent = "Auto-save off";
+      return;
+    }
     const status = document.querySelector("#save-status");
     if (!status) return;
     status.classList.remove("saved");
@@ -111,6 +233,7 @@
     document.querySelector("#save-status-label").textContent = "Saving…";
     window.clearTimeout(autosaveTimer);
     autosaveTimer = window.setTimeout(() => {
+      if (!preferences.autoSave) return;
       try {
         const project = {
           format: "animatix-studio",
@@ -144,23 +267,224 @@
     });
   }
 
-  async function drawSnapshot(context, snapshot) {
+  async function drawSnapshot(context, snapshot, renderVersion = null) {
     context.clearRect(0, 0, WIDTH, HEIGHT);
     if (!snapshot) return;
     const image = await loadImage(snapshot);
+    if (renderVersion !== null && renderVersion !== activeRenderVersion) return;
     context.drawImage(image, 0, 0, WIDTH, HEIGHT);
   }
 
   async function renderActiveFrame() {
+    playheadOffset = null;
+    const renderVersion = ++activeRenderVersion;
     const frame = frames[activeFrame];
-    await drawSnapshot(drawingContext, frame.image);
+    await drawSnapshot(drawingContext, frame.image, renderVersion);
+    if (renderVersion !== activeRenderVersion) return;
     await updateOnion();
+    if (renderVersion !== activeRenderVersion) return;
     hint.classList.toggle("hidden", Boolean(frame.image));
     document.querySelector("#canvas-frame-label").textContent = frame.name.toUpperCase();
     document.querySelector("#undo-button").disabled = frame.historyIndex <= 0;
     document.querySelector("#redo-button").disabled = frame.historyIndex >= frame.history.length - 1;
     renderTimeline();
   }
+
+  function getTimelineWidth(frame) {
+    return Math.max(24, frame.duration * timelineScale / 1000);
+  }
+
+  function updatePlayheadPosition() {
+    let offset = playheadOffset;
+    if (offset === null) {
+      offset = 0;
+      for (let index = 0; index < activeFrame; index += 1) offset += getTimelineWidth(frames[index]);
+    }
+    timelinePlayhead.style.left = `${offset}px`;
+    timelinePlayhead.setAttribute("aria-valuenow", (offset / timelineScale).toFixed(1));
+    timelinePlayhead.setAttribute("aria-valuemax", (frames.reduce((sum, frame) => sum + frame.duration, 0) / 1000).toFixed(1));
+  }
+
+  function renderTimeRuler(totalDuration, contentWidth) {
+    timeRuler.replaceChildren();
+    timeRuler.style.width = `${contentWidth}px`;
+    for (let tick = 0; tick * 100 <= totalDuration; tick += 1) {
+      const mark = document.createElement("span");
+      mark.className = `time-ruler-tick${tick % 10 === 0 ? " major" : ""}`;
+      mark.style.left = `${tick * timelineScale / 10}px`;
+      const label = document.createElement("span");
+      label.textContent = `${(tick / 10).toFixed(1)}s`;
+      mark.append(label);
+      timeRuler.append(mark);
+    }
+  }
+
+  function renderTimeTrack() {
+    timeTrack.replaceChildren();
+    let totalWidth = 0;
+    let elapsed = 0;
+    const totalDuration = frames.reduce((sum, frame) => sum + frame.duration, 0);
+    frames.forEach((frame, index) => {
+      const segment = document.createElement("div");
+      segment.className = `time-frame${index === activeFrame ? " selected" : ""}`;
+      segment.style.flexBasis = `${getTimelineWidth(frame)}px`;
+      segment.title = `Frame ${index + 1} · ${(elapsed / 1000).toFixed(1)}s · ${(frame.duration / 1000).toFixed(2)}s`;
+      const thumbnail = document.createElement("canvas");
+      thumbnail.className = "time-frame-thumbnail";
+      thumbnail.width = 96;
+      thumbnail.height = 54;
+      if (frame.image) {
+        const image = new Image();
+        image.onload = () => thumbnail.getContext("2d").drawImage(image, 0, 0, thumbnail.width, thumbnail.height);
+        image.src = frame.image;
+      }
+      const number = document.createElement("span");
+      number.className = "time-frame-number";
+      number.textContent = `F${String(index + 1).padStart(2, "0")}`;
+      const timestamp = document.createElement("span");
+      timestamp.className = "time-frame-timestamp";
+      timestamp.textContent = `${(elapsed / 1000).toFixed(1)}s`;
+      const duration = document.createElement("span");
+      duration.className = "time-frame-duration";
+      duration.textContent = `${Math.round(frame.duration)} ms`;
+      segment.append(thumbnail, number, timestamp, duration);
+      const edge = document.createElement("button");
+      edge.type = "button";
+      edge.className = "time-frame-edge";
+      edge.setAttribute("aria-label", `Adjust duration of frame ${index + 1}`);
+      edge.title = "Drag to change frame duration";
+      segment.append(edge);
+      segment.addEventListener("click", (event) => {
+        if (event.target.closest(".time-frame-edge")) return;
+        selectFrame(index, event.shiftKey || event.metaKey || event.ctrlKey);
+      });
+      edge.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (playing) return;
+        const startX = event.clientX;
+        const startDuration = frame.duration;
+        edge.setPointerCapture(event.pointerId);
+        const resize = (moveEvent) => {
+          frame.duration = Math.max(20, Math.min(10000, startDuration + (moveEvent.clientX - startX) * 1000 / timelineScale));
+          segment.style.flexBasis = `${getTimelineWidth(frame)}px`;
+          duration.textContent = `${Math.round(frame.duration)} ms`;
+          const currentTotalWidth = frames.reduce((sum, item) => sum + getTimelineWidth(item), 0);
+          const currentContentWidth = Math.max(currentTotalWidth + 18, timelineScroll.clientWidth);
+          timeTrack.style.width = `${currentTotalWidth}px`;
+          timeViewContent.style.width = `${currentContentWidth}px`;
+          renderTimeRuler(frames.reduce((sum, item) => sum + item.duration, 0), currentContentWidth);
+          updateTimelineSummary();
+          updatePlayheadPosition();
+        };
+        const finish = () => {
+          edge.removeEventListener("pointermove", resize);
+          edge.removeEventListener("pointerup", finish);
+          edge.removeEventListener("pointercancel", finish);
+          renderTimeline();
+        };
+        edge.addEventListener("pointermove", resize);
+        edge.addEventListener("pointerup", finish);
+        edge.addEventListener("pointercancel", finish);
+      });
+      timeTrack.append(segment);
+      totalWidth += getTimelineWidth(frame);
+      elapsed += frame.duration;
+    });
+    const contentWidth = Math.max(totalWidth + 18, timelineScroll.clientWidth);
+    timeViewContent.style.width = `${contentWidth}px`;
+    timeTrack.style.width = `${Math.max(totalWidth, 1)}px`;
+    renderTimeRuler(totalDuration, contentWidth);
+    updateTimelineSummary();
+    updatePlayheadPosition();
+  }
+
+  function updateTimelineSummary() {
+    const total = frames.reduce((sum, frame) => sum + frame.duration, 0);
+    document.querySelector("#animation-length").textContent = `${(total / 1000).toFixed(1)} s total`;
+  }
+
+  function setTimelineView(view) {
+    timelineView = view;
+    document.querySelector("#time-view-content").hidden = view !== "time";
+    document.querySelector("#frames-viewport").hidden = view !== "frames";
+    document.querySelectorAll(".timeline-view-button").forEach((button) => {
+      const selected = button.dataset.view === view;
+      button.classList.toggle("active", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+  }
+
+  async function scrubTimeline(clientX) {
+    const x = Math.max(0, clientX - timeViewContent.getBoundingClientRect().left);
+    const totalWidth = frames.reduce((sum, frame) => sum + getTimelineWidth(frame), 0);
+    playheadOffset = Math.min(x, totalWidth);
+    let offset = 0;
+    let index = frames.length - 1;
+    for (let frameIndex = 0; frameIndex < frames.length; frameIndex += 1) {
+      const width = getTimelineWidth(frames[frameIndex]);
+      if (x < offset + width) {
+        index = frameIndex;
+        break;
+      }
+      offset += width;
+    }
+    activeFrame = index;
+    selectedFrames = new Set([index]);
+    timeTrack.querySelectorAll(".time-frame").forEach((segment, segmentIndex) => segment.classList.toggle("selected", segmentIndex === index));
+    track.querySelectorAll(".frame-card").forEach((card, cardIndex) => {
+      card.classList.toggle("selected", cardIndex === index);
+      card.classList.toggle("multi-selected", cardIndex === index);
+    });
+    updatePlayheadPosition();
+    const frame = frames[index];
+    const renderVersion = ++activeRenderVersion;
+    await drawSnapshot(drawingContext, frame.image, renderVersion);
+    if (renderVersion !== activeRenderVersion) return;
+    await updateOnion();
+    if (renderVersion !== activeRenderVersion) return;
+    hint.classList.toggle("hidden", Boolean(frame.image));
+    document.querySelector("#canvas-frame-label").textContent = frame.name.toUpperCase();
+    updateHistoryButtons();
+  }
+
+  timeViewContent.addEventListener("pointerdown", (event) => {
+    if (event.target.closest(".time-frame-edge")) return;
+    if (playing) {
+      window.clearTimeout(playbackTimer);
+      playbackTimer = null;
+      setPlaybackState(false);
+    }
+    if (event.target.closest("#timeline-playhead")) {
+      event.preventDefault();
+      timelinePlayhead.setPointerCapture(event.pointerId);
+      const move = (moveEvent) => scrubTimeline(moveEvent.clientX);
+      const finish = () => {
+        timelinePlayhead.removeEventListener("pointermove", move);
+        timelinePlayhead.removeEventListener("pointerup", finish);
+        timelinePlayhead.removeEventListener("pointercancel", finish);
+      };
+      scrubTimeline(event.clientX);
+      timelinePlayhead.addEventListener("pointermove", move);
+      timelinePlayhead.addEventListener("pointerup", finish);
+      timelinePlayhead.addEventListener("pointercancel", finish);
+      return;
+    }
+    if (event.button === 0) scrubTimeline(event.clientX);
+  });
+  timelinePlayhead.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? 0 : event.key === "End" ? frames.length - 1 :
+      Math.max(0, Math.min(frames.length - 1, activeFrame + (event.key === "ArrowRight" ? 1 : -1)));
+    playheadOffset = null;
+    activeFrame = next;
+    selectedFrames = new Set([next]);
+    renderActiveFrame();
+  });
+  document.querySelectorAll(".timeline-view-button").forEach((button) => {
+    button.addEventListener("click", () => setTimelineView(button.dataset.view));
+  });
 
   function renderTimeline() {
     track.replaceChildren();
@@ -190,7 +514,7 @@
       name.title = frame.group ? `${frame.name} · ${frame.group}` : frame.name;
       const duration = document.createElement("span");
       duration.className = "frame-duration";
-      duration.textContent = `${Math.round(frame.duration)} ms`;
+      duration.textContent = `${Math.round(frame.duration)} ms · ${(frame.duration / 1000).toFixed(2)} s`;
       meta.append(name, duration);
       const actions = document.createElement("span");
       actions.className = "frame-card-actions";
@@ -245,6 +569,8 @@
       track.append(card);
     });
     document.querySelector("#frame-count").textContent = `${frames.length} ${frames.length === 1 ? "frame" : "frames"}`;
+    renderTimeTrack();
+    setTimelineView(timelineView);
     const layerCount = document.querySelector("#layer-list").children.length;
     document.querySelector(".layers-heading small").textContent = `${layerCount} ${layerCount === 1 ? "layer" : "layers"}`;
     scheduleAutosave();
@@ -274,7 +600,7 @@
 
   function deleteFrame(index = activeFrame) {
     if (frames.length === 1) {
-      frames[0] = { image: null, history: [], historyIndex: -1, name: "Frame 01", duration: 1000 / Number(fpsInput.value || 12), group: "" };
+      frames[0] = { image: null, history: [], historyIndex: -1, name: "Frame 01", duration: Number(preferences.frameDuration) || 1000 / Number(fpsInput.value || 12), group: "" };
       saveHistory(frames[0]);
       activeFrame = 0;
     } else {
@@ -287,14 +613,25 @@
 
   function getCanvasPoint(event) {
     const rect = drawingCanvas.getBoundingClientRect();
-    return {
+    const point = {
       x: (event.clientX - rect.left) * WIDTH / rect.width,
       y: (event.clientY - rect.top) * HEIGHT / rect.height
     };
+    if (preferences.snapToGrid) {
+      point.x = Math.round(point.x / 24) * 24;
+      point.y = Math.round(point.y / 24) * 24;
+    }
+    point.x = Math.max(0, Math.min(WIDTH - 1, point.x));
+    point.y = Math.max(0, Math.min(HEIGHT - 1, point.y));
+    return point;
   }
 
   drawingCanvas.addEventListener("pointerdown", (event) => {
     if (playing || event.button !== 0) return;
+    if (drawLock && drawing) {
+      finishStroke();
+      return;
+    }
     if (tool === "hand") {
       panStart = { x: event.clientX - pan.x, y: event.clientY - pan.y };
       drawingCanvas.setPointerCapture(event.pointerId);
@@ -315,8 +652,9 @@
       return;
     }
     drawing = true;
-    drawingCanvas.setPointerCapture(event.pointerId);
+    if (!drawLock) drawingCanvas.setPointerCapture(event.pointerId);
     lastPoint = getCanvasPoint(event);
+    pointerPressure = preferences.pressure && event.pointerType === "pen" && event.pressure > 0 ? event.pressure : 0.5;
     strokeStart = lastPoint;
     strokeSnapshot = drawingContext.getImageData(0, 0, WIDTH, HEIGHT);
     drawingContext.beginPath();
@@ -326,12 +664,15 @@
   });
 
   drawingCanvas.addEventListener("pointermove", (event) => {
+    lastPointerPosition = { x: event.clientX, y: event.clientY };
+    updateBrushCursor(event);
     if (panStart) {
       pan = { x: event.clientX - panStart.x, y: event.clientY - panStart.y };
       applyCanvasTransform();
       return;
     }
     if (!drawing) return;
+    pointerPressure = preferences.pressure && event.pointerType === "pen" && event.pressure > 0 ? event.pressure : 0.5;
     let point = getCanvasPoint(event);
     if (stabilizer || brushSmoothing > 0) {
       const factor = stabilizer ? Math.max(0.12, 1 - brushSmoothing * 0.8) : 1 - brushSmoothing * 0.45;
@@ -345,6 +686,18 @@
     paintSegment(lastPoint, point);
     lastPoint = point;
   });
+  window.addEventListener("pointermove", (event) => {
+    if (!drawLock || !drawing || event.target === drawingCanvas) return;
+    pointerPressure = preferences.pressure && event.pointerType === "pen" && event.pressure > 0 ? event.pressure : 0.5;
+    let point = getCanvasPoint(event);
+    if (stabilizer || brushSmoothing > 0) {
+      const factor = stabilizer ? Math.max(0.12, 1 - brushSmoothing * 0.8) : 1 - brushSmoothing * 0.45;
+      point = { x: lastPoint.x + (point.x - lastPoint.x) * factor, y: lastPoint.y + (point.y - lastPoint.y) * factor };
+    }
+    if (["line", "rectangle", "circle", "triangle"].includes(tool)) drawShape(point);
+    else paintSegment(lastPoint, point);
+    lastPoint = point;
+  });
 
   function paintSegment(from, to) {
     drawingContext.save();
@@ -352,7 +705,8 @@
     drawingContext.globalCompositeOperation = tool === "eraser" ? "destination-out" : (tool === "highlighter" ? "multiply" : "source-over");
     drawingContext.lineCap = tool === "pixel" ? "square" : "round";
     drawingContext.lineJoin = "round";
-    drawingContext.lineWidth = tool === "calligraphy" ? Math.max(1, brushSize * Math.abs(Math.sin(Math.atan2(to.y - from.y, to.x - from.x)))) : (tool === "marker" ? brushSize * 1.8 : brushSize);
+    const pressureScale = preferences.pressure ? Math.max(0.15, pointerPressure * 1.7) : 1;
+    drawingContext.lineWidth = (tool === "calligraphy" ? Math.max(1, brushSize * Math.abs(Math.sin(Math.atan2(to.y - from.y, to.x - from.x)))) : (tool === "marker" ? brushSize * 1.8 : brushSize)) * pressureScale;
     drawingContext.strokeStyle = brushColor;
     drawingContext.fillStyle = brushColor;
     if (tool === "airbrush") drawingContext.shadowColor = brushColor, drawingContext.shadowBlur = brushSize * (1 - brushHardness) * 2 + 4;
@@ -432,7 +786,7 @@
     renderTimeline();
     updateHistoryButtons();
   }
-  drawingCanvas.addEventListener("pointerup", finishStroke);
+  drawingCanvas.addEventListener("pointerup", () => { if (!drawLock) finishStroke(); });
   drawingCanvas.addEventListener("pointercancel", finishStroke);
   drawingCanvas.addEventListener("lostpointercapture", finishStroke);
 
@@ -443,12 +797,14 @@
   }
 
   async function travelHistory(direction) {
+    const renderVersion = ++activeRenderVersion;
     const frame = frames[activeFrame];
     const nextIndex = frame.historyIndex + direction;
     if (nextIndex < 0 || nextIndex >= frame.history.length) return;
     frame.historyIndex = nextIndex;
     frame.image = frame.history[nextIndex];
-    await drawSnapshot(drawingContext, frame.image);
+    await drawSnapshot(drawingContext, frame.image, renderVersion);
+    if (renderVersion !== activeRenderVersion) return;
     hint.classList.toggle("hidden", Boolean(frame.image));
     updateHistoryButtons();
     renderTimeline();
@@ -456,16 +812,19 @@
   }
 
   async function updateOnion() {
+    const renderVersion = ++onionRenderVersion;
     onionContext.clearRect(0, 0, WIDTH, HEIGHT);
     if (!onionSkin || frames.length < 2) return;
     const previousCount = Number(document.querySelector("#onion-previous").value);
     const nextCount = Number(document.querySelector("#onion-next").value);
     const alpha = Number(document.querySelector("#onion-opacity").value) / 100;
-    const tint = document.querySelector("#onion-tint").value;
-    const drawTinted = async (frameIndex, direction, distance) => {
+    const previousTint = document.querySelector("#onion-tint").value;
+    const nextTint = document.querySelector("#onion-next-tint").value;
+    const drawTinted = async (frameIndex, distance, tint) => {
       const source = frames[frameIndex]?.image;
       if (!source) return;
       const image = await loadImage(source);
+      if (renderVersion !== onionRenderVersion) return;
       const layer = document.createElement("canvas");
       layer.width = WIDTH;
       layer.height = HEIGHT;
@@ -481,11 +840,11 @@
     try {
       for (let distance = previousCount; distance >= 1; distance -= 1) {
         const index = activeFrame - distance;
-        if (index >= 0) await drawTinted(index, -1, distance);
+        if (index >= 0) await drawTinted(index, distance, previousTint);
       }
       for (let distance = nextCount; distance >= 1; distance -= 1) {
         const index = activeFrame + distance;
-        if (index < frames.length) await drawTinted(index, 1, distance);
+        if (index < frames.length) await drawTinted(index, distance, nextTint);
       }
     } catch (error) {
       showError(error);
@@ -498,9 +857,54 @@
       button.classList.toggle("active", button.dataset.tool === tool);
     });
     drawingCanvas.style.cursor = tool === "eraser" ? "cell" : (tool === "hand" ? "grab" : "crosshair");
+    if (preferences.restoreTool) {
+      preferences.lastTool = tool;
+      persistPreferences();
+    }
   }
 
   document.querySelectorAll(".tool-button").forEach((button) => button.addEventListener("click", () => setTool(button.dataset.tool)));
+  if (preferences.restoreTool && preferences.lastTool) setTool(preferences.lastTool);
+  function setDrawLock(enabled) {
+    drawLock = Boolean(enabled);
+    preferences.drawLock = drawLock;
+    document.querySelector("#draw-lock-button").classList.toggle("active", drawLock);
+    document.querySelector("#draw-lock-button").setAttribute("aria-pressed", String(drawLock));
+    document.querySelector("#draw-lock-button").setAttribute("aria-label", `Draw Lock Mode ${drawLock ? "on" : "off"}`);
+    document.querySelector("#setting-draw-lock").checked = drawLock;
+    const hint = document.querySelector(".tool-hint");
+    const icon = document.createElement("span");
+    icon.className = "hint-icon";
+    icon.textContent = drawLock ? "✎" : "i";
+    hint.replaceChildren(icon, document.createTextNode(drawLock
+      ? " Draw Lock active · Click to start, move to draw, click to finish · "
+      : " Draw on the canvas. Use "));
+    const shortcut = document.createElement("kbd");
+    shortcut.textContent = drawLock ? String(preferences.drawShortcut || "d").toUpperCase() : "⌘ Z";
+    hint.append(shortcut, ...(drawLock ? [] : [document.createTextNode(" to undo.")]));
+    persistPreferences();
+  }
+  document.querySelector("#draw-lock-button").addEventListener("click", () => setDrawLock(!drawLock));
+  if (drawLock) setDrawLock(true);
+  function updateBrushCursor(event) {
+    const cursor = document.querySelector("#brush-cursor");
+    if (!cursorVisible || tool === "hand" || tool === "eyedropper" || playing) {
+      cursor.style.display = "none";
+      return;
+    }
+    const point = getCanvasPoint(event);
+    const localScale = drawingCanvas.clientWidth / WIDTH;
+    const size = brushSize * (tool === "marker" ? 1.8 : 1) * localScale;
+    cursor.style.display = "block";
+    cursor.style.width = `${Math.max(1, size)}px`;
+    cursor.style.height = `${Math.max(1, size)}px`;
+    cursor.style.left = `${point.x * localScale}px`;
+    cursor.style.top = `${point.y * localScale}px`;
+    cursor.style.borderColor = brushColor;
+  }
+  function refreshBrushCursor() {
+    if (lastPointerPosition) updateBrushCursor({ clientX: lastPointerPosition.x, clientY: lastPointerPosition.y });
+  }
   function updateBrushPreview() {
     const preview = document.querySelector("#brush-preview-mark");
     preview.style.width = `${Math.max(4, Math.min(70, brushSize * 2))}px`;
@@ -508,6 +912,7 @@
     preview.style.backgroundColor = brushColor;
     preview.style.opacity = String(brushOpacity);
     preview.style.boxShadow = `0 0 ${Math.round(brushSize / 2)}px ${brushColor}88`;
+    refreshBrushCursor();
   }
   function hslToHex(h, s, l) {
     const hue = (n) => {
@@ -618,6 +1023,8 @@
   document.querySelector("#onion-toggle").addEventListener("click", (event) => {
     onionSkin = event.currentTarget.getAttribute("aria-pressed") !== "true";
     event.currentTarget.setAttribute("aria-pressed", String(onionSkin));
+    preferences.onionEnabled = onionSkin;
+    persistPreferences();
     updateOnion();
   });
   document.querySelector("#undo-button").addEventListener("click", () => travelHistory(-1));
@@ -647,6 +1054,22 @@
       const value = Number(input.value);
       document.querySelector(valueSelector).textContent = `${value}${inputSelector.includes("onion-previous") || inputSelector.includes("onion-next") ? "" : "%"}`;
       callback(value);
+      if (inputSelector === "#brush-smoothing") {
+        preferences.smoothing = value;
+        document.querySelector("#setting-smoothing").value = String(value);
+        persistPreferences();
+      } else if (inputSelector === "#onion-opacity") {
+        preferences.onionOpacity = value;
+        document.querySelector("#setting-onion-opacity").value = String(value);
+        persistPreferences();
+      } else if (inputSelector === "#onion-previous") {
+        preferences.onionPrevious = value;
+        document.querySelector("#setting-onion-previous").value = String(value);
+        persistPreferences();
+      } else if (inputSelector === "#onion-next") {
+        preferences.onionFuture = value;
+        persistPreferences();
+      }
     });
   });
   document.querySelector("#brush-stabilizer").addEventListener("change", (event) => { stabilizer = event.target.checked; });
@@ -654,7 +1077,16 @@
     colorOpacity = Number(event.target.value) / 100;
     document.querySelector("#color-opacity-value").textContent = `${event.target.value}%`;
   });
-  document.querySelector("#onion-tint").addEventListener("input", updateOnion);
+  document.querySelector("#onion-tint").addEventListener("input", (event) => {
+    preferences.onionTint = event.currentTarget.value;
+    persistPreferences();
+    updateOnion();
+  });
+  document.querySelector("#onion-next-tint").addEventListener("input", (event) => {
+    preferences.onionNextTint = event.currentTarget.value;
+    persistPreferences();
+    updateOnion();
+  });
   document.querySelector("#color-r").addEventListener("change", syncRgbColor);
   document.querySelector("#color-g").addEventListener("change", syncRgbColor);
   document.querySelector("#color-b").addEventListener("change", syncRgbColor);
@@ -849,6 +1281,7 @@
       }
       zoomSelect.value = option.value;
     }
+    refreshBrushCursor();
   }
   requestAnimationFrame(fitCanvasToScreen);
   window.addEventListener("resize", () => { if (zoomToFit) fitCanvasToScreen(); });
@@ -891,19 +1324,12 @@
       if (zoomToFit) fitCanvasToScreen();
     });
   });
-  drawingCanvas.addEventListener("pointermove", (event) => {
-    const cursor = document.querySelector("#brush-cursor");
-    const bounds = document.querySelector("#canvas-wrap").getBoundingClientRect();
-    cursor.style.display = tool === "hand" || tool === "eyedropper" ? "none" : "block";
-    cursor.style.width = `${Math.max(3, brushSize * bounds.width / WIDTH)}px`;
-    cursor.style.height = `${Math.max(3, brushSize * bounds.width / WIDTH)}px`;
-    cursor.style.left = `${event.clientX - bounds.left}px`;
-    cursor.style.top = `${event.clientY - bounds.top}px`;
-    cursor.style.borderColor = brushColor;
+  drawingCanvas.addEventListener("pointerleave", () => {
+    lastPointerPosition = null;
+    document.querySelector("#brush-cursor").style.display = "none";
   });
-  drawingCanvas.addEventListener("pointerleave", () => { document.querySelector("#brush-cursor").style.display = "none"; });
   document.querySelector("#add-frame").addEventListener("click", () => {
-    frames.splice(activeFrame + 1, 0, { image: null, history: [], historyIndex: -1, name: `Frame ${String(frames.length + 1).padStart(2, "0")}`, duration: 1000 / Number(fpsInput.value || 12), group: "" });
+    frames.splice(activeFrame + 1, 0, { image: null, history: [], historyIndex: -1, name: `Frame ${String(frames.length + 1).padStart(2, "0")}`, duration: Number(preferences.frameDuration) || 1000 / Number(fpsInput.value || 12), group: "" });
     activeFrame += 1;
     selectedFrames = new Set([activeFrame]);
     saveHistory(frames[activeFrame]);
@@ -911,7 +1337,7 @@
   });
 
   let clipboardFrame = null;
-  document.querySelector("#layer-list").innerHTML = '<div class="layer-row active" data-layer="Sketch" draggable="true"><button class="layer-visibility" title="Toggle layer visibility" aria-label="Toggle layer visibility">◉</button><span class="layer-icon" aria-hidden="true">▧</span><span class="layer-name">Sketch</span><button class="layer-lock" title="Lock layer" aria-label="Lock layer">⌑</button></div>';
+  document.querySelector("#layer-list").innerHTML = '<div class="layer-row active" data-layer="Sketch" draggable="true"><button class="layer-visibility" title="Toggle layer visibility" aria-label="Toggle layer visibility"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.2-6 9.5-6 9.5 6 9.5 6-3.2 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg></button><span class="layer-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></svg></span><span class="layer-name">Sketch</span><button class="layer-lock" title="Lock layer" aria-label="Lock layer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></button></div>';
   document.querySelector(".layers-heading small").textContent = "1 layer";
   document.querySelector("#layer-list").addEventListener("click", (event) => {
     const row = event.target.closest(".layer-row");
@@ -924,7 +1350,7 @@
     const row = document.createElement("div");
     row.className = "layer-row";
     row.draggable = true;
-    row.innerHTML = `<button class="layer-visibility" title="Toggle layer visibility" aria-label="Toggle layer visibility">◉</button><span class="layer-icon" aria-hidden="true">▧</span><span class="layer-name">Layer ${count}</span><button class="layer-lock" title="Lock layer" aria-label="Lock layer">⌑</button>`;
+    row.innerHTML = `<button class="layer-visibility" title="Toggle layer visibility" aria-label="Toggle layer visibility"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.2-6 9.5-6 9.5 6 9.5 6-3.2 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg></button><span class="layer-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></svg></span><span class="layer-name">Layer ${count}</span><button class="layer-lock" title="Lock layer" aria-label="Lock layer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></button>`;
     document.querySelectorAll(".layer-row").forEach((item) => item.classList.remove("active"));
     row.classList.add("active");
     document.querySelector("#layer-list").append(row);
@@ -988,14 +1414,33 @@
     document.querySelector("#play-button").disabled = playing;
     document.querySelector("#pause-button").disabled = !playing;
     drawingCanvas.style.cursor = playing ? "default" : (tool === "eraser" ? "cell" : (tool === "hand" ? "grab" : "crosshair"));
+    if (playing) document.querySelector("#brush-cursor").style.display = "none";
+    else refreshBrushCursor();
   }
   function play() {
     if (playing || frames.length < 2) return;
+    playheadOffset = null;
+    updatePlayheadPosition();
+    if (!loopPlayback && activeFrame === frames.length - 1) {
+      activeFrame = 0;
+      renderActiveFrame();
+    }
     setPlaybackState(true);
     let index = activeFrame;
     const advance = () => {
       if (!playing) return;
-      index = (index + 1) % frames.length;
+      if (index === frames.length - 1) {
+        if (!loopPlayback) {
+          activeFrame = frames.length - 1;
+          playbackTimer = null;
+          setPlaybackState(false);
+          renderActiveFrame();
+          return;
+        }
+        index = 0;
+      } else {
+        index += 1;
+      }
       activeFrame = index;
       renderActiveFrame();
       playbackTimer = window.setTimeout(advance, frames[index].duration || 1000 / Number(fpsInput.value));
@@ -1011,14 +1456,195 @@
   }
   document.querySelector("#play-button").addEventListener("click", play);
   document.querySelector("#pause-button").addEventListener("click", pause);
+  function setLoopPlayback(enabled) {
+    loopPlayback = Boolean(enabled);
+    preferences.loop = loopPlayback;
+    preferences.playbackMode = loopPlayback ? "loop" : "once";
+    applyPreferencesToControls();
+    persistPreferences();
+  }
+  document.querySelector("#loop-button").addEventListener("click", () => setLoopPlayback(!loopPlayback));
+  document.querySelector("#setting-loop").addEventListener("change", (event) => setLoopPlayback(event.currentTarget.checked));
+  document.querySelector("#setting-playback").addEventListener("change", (event) => setLoopPlayback(event.currentTarget.value === "loop"));
+  document.querySelector("#setting-autosave").addEventListener("change", (event) => {
+    preferences.autoSave = event.currentTarget.checked;
+    if (!preferences.autoSave) window.clearTimeout(autosaveTimer);
+    persistPreferences();
+    if (preferences.autoSave) scheduleAutosave();
+    else document.querySelector("#save-status-label").textContent = "Auto-save off";
+  });
+  document.querySelector("#setting-theme").addEventListener("change", (event) => {
+    preferences.theme = event.currentTarget.value;
+    applyPreferenceAppearance();
+    persistPreferences();
+  });
+  document.querySelector("#setting-grid").addEventListener("change", (event) => {
+    preferences.showGrid = event.currentTarget.checked;
+    applyPreferenceAppearance();
+    persistPreferences();
+  });
+  document.querySelector("#setting-snap").addEventListener("change", (event) => {
+    preferences.snapToGrid = event.currentTarget.checked;
+    persistPreferences();
+  });
+  document.querySelector("#setting-canvas-size").addEventListener("change", async (event) => {
+    const [width, height] = event.currentTarget.value.split("x").map(Number);
+    try {
+      await resizeCanvas(width, height);
+      preferences.canvasSize = event.currentTarget.value;
+      persistPreferences();
+      scheduleAutosave();
+    } catch (error) {
+      showError(error);
+      event.currentTarget.value = `${WIDTH}x${HEIGHT}`;
+    }
+  });
+  async function resizeCanvas(width, height) {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) {
+      throw new Error("Choose a valid canvas size.");
+    }
+    if (width === WIDTH && height === HEIGHT) return;
+    const images = await Promise.all(frames.map((frame) => frame.image ? loadImage(frame.image) : null));
+    WIDTH = width;
+    HEIGHT = height;
+    for (const canvas of [drawingCanvas, onionCanvas]) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    drawingContext.lineCap = "round";
+    drawingContext.lineJoin = "round";
+    drawingContext.imageSmoothingEnabled = preferences.renderQuality !== "fast";
+    onionContext.lineCap = "round";
+    onionContext.lineJoin = "round";
+    onionContext.imageSmoothingEnabled = preferences.renderQuality !== "fast";
+    frames.forEach((frame, index) => {
+      if (images[index]) {
+        const scaled = document.createElement("canvas");
+        scaled.width = width;
+        scaled.height = height;
+        scaled.getContext("2d").drawImage(images[index], 0, 0, width, height);
+        frame.image = scaled.toDataURL("image/png");
+      }
+      frame.history = [frame.image];
+      frame.historyIndex = 0;
+    });
+    document.querySelector("#canvas-wrap").style.width = `${width}px`;
+    document.querySelector("#canvas-wrap").style.height = `${height}px`;
+    document.querySelector(".canvas-caption > span:last-child").textContent = `${width} × ${height} px · ${width / height === 16 / 9 ? "16:9" : "Custom"}`;
+    applyCanvasTransform();
+    await renderActiveFrame();
+  }
   fpsInput.addEventListener("change", () => {
     fpsInput.value = String(Math.max(1, Math.min(24, Number(fpsInput.value) || 12)));
+    preferences.fps = Number(fpsInput.value);
+    document.querySelector("#setting-fps").value = fpsInput.value;
+    persistPreferences();
     renderTimeline();
     if (playing) {
       pause();
       play();
     }
   });
+  document.querySelector("#setting-fps").addEventListener("change", (event) => {
+    fpsInput.value = event.currentTarget.value;
+    fpsInput.dispatchEvent(new Event("change"));
+  });
+  document.querySelector("#setting-duration").addEventListener("change", (event) => {
+    const duration = Math.max(20, Math.min(10000, Number(event.currentTarget.value) || 83));
+    event.currentTarget.value = String(duration);
+    preferences.frameDuration = duration;
+    persistPreferences();
+  });
+  document.querySelector("#setting-draw-lock").addEventListener("change", (event) => setDrawLock(event.currentTarget.checked));
+  document.querySelector("#setting-smoothing").addEventListener("input", (event) => {
+    const smoothing = document.querySelector("#brush-smoothing");
+    smoothing.value = event.currentTarget.value;
+    smoothing.dispatchEvent(new Event("input"));
+  });
+  document.querySelector("#setting-cursor-preview").addEventListener("change", (event) => {
+    cursorVisible = event.currentTarget.checked;
+    preferences.cursorPreview = cursorVisible;
+    refreshBrushCursor();
+    persistPreferences();
+  });
+  document.querySelector("#setting-pressure").addEventListener("change", (event) => {
+    preferences.pressure = event.currentTarget.checked;
+    persistPreferences();
+  });
+  document.querySelector("#setting-last-tool").addEventListener("change", (event) => {
+    preferences.restoreTool = event.currentTarget.checked;
+    if (preferences.restoreTool) preferences.lastTool = tool;
+    persistPreferences();
+  });
+  document.querySelector("#setting-onion-opacity").addEventListener("input", (event) => {
+    const input = document.querySelector("#onion-opacity");
+    input.value = event.currentTarget.value;
+    input.dispatchEvent(new Event("input"));
+  });
+  document.querySelector("#setting-onion-previous").addEventListener("change", (event) => {
+    const input = document.querySelector("#onion-previous");
+    input.value = event.currentTarget.value;
+    input.dispatchEvent(new Event("input"));
+  });
+  document.querySelector("#setting-onion-future").addEventListener("change", (event) => {
+    const input = document.querySelector("#onion-next");
+    input.value = event.currentTarget.value;
+    input.dispatchEvent(new Event("input"));
+  });
+  for (const [settingSelector, inputSelector] of [
+    ["#setting-onion-tint", "#onion-tint"],
+    ["#setting-onion-next-tint", "#onion-next-tint"]
+  ]) {
+    document.querySelector(settingSelector).addEventListener("input", (event) => {
+      const input = document.querySelector(inputSelector);
+      input.value = event.currentTarget.value;
+      input.dispatchEvent(new Event("input"));
+    });
+  }
+  for (const [selector, key] of [
+    ["#setting-low-performance", "lowPerformance"],
+    ["#setting-large-buttons", "largeButtons"],
+    ["#setting-colorblind", "colorblind"]
+  ]) {
+    document.querySelector(selector).addEventListener("change", (event) => {
+      preferences[key] = event.currentTarget.checked;
+      applyPreferenceAppearance();
+      persistPreferences();
+    });
+  }
+  document.querySelector("#setting-render-quality").addEventListener("change", (event) => {
+    preferences.renderQuality = event.currentTarget.value;
+    drawingContext.imageSmoothingEnabled = preferences.renderQuality !== "fast";
+    onionContext.imageSmoothingEnabled = preferences.renderQuality !== "fast";
+    persistPreferences();
+  });
+  document.querySelector("#setting-hardware-acceleration").addEventListener("change", (event) => {
+    preferences.hardwareAcceleration = event.currentTarget.checked;
+    applyPreferenceAppearance();
+    persistPreferences();
+  });
+  document.querySelector("#setting-ui-scale").addEventListener("change", (event) => {
+    preferences.uiScale = Number(event.currentTarget.value);
+    applyPreferenceAppearance();
+    persistPreferences();
+  });
+  document.querySelector("#setting-language").addEventListener("change", (event) => {
+    preferences.language = event.currentTarget.value;
+    persistPreferences();
+  });
+  document.querySelector("#setting-draw-shortcut").addEventListener("keydown", (event) => {
+    if (event.key.trim().length !== 1 || event.metaKey || event.ctrlKey || event.altKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    preferences.drawShortcut = event.key.toLowerCase();
+    event.currentTarget.value = event.key.toUpperCase();
+    document.querySelector("#draw-lock-button").title = `Draw Lock Mode (${event.currentTarget.value})`;
+    document.querySelector("#draw-lock-button span").textContent = event.currentTarget.value;
+    document.querySelector("#draw-lock-shortcut-label").textContent = event.currentTarget.value;
+    persistPreferences();
+  });
+  document.querySelector("#settings-button").addEventListener("click", () => document.querySelector("#settings-dialog").showModal());
+  document.querySelector("#close-settings").addEventListener("click", () => document.querySelector("#settings-dialog").close());
 
   document.querySelector("#rename-project").addEventListener("click", () => {
     const name = window.prompt("Name your animation:", document.querySelector("#project-name").textContent);
@@ -1059,6 +1685,12 @@
       }
       if (project.frames.length > 500) throw new Error("Projects can contain up to 500 frames.");
       pause();
+      const importedWidth = Number(project.width) || WIDTH;
+      const importedHeight = Number(project.height) || HEIGHT;
+      if (importedWidth < 1 || importedHeight < 1 || importedWidth > 4096 || importedHeight > 4096) {
+        throw new Error("Project canvas dimensions must be between 1 and 4096 pixels.");
+      }
+      await resizeCanvas(importedWidth, importedHeight);
       frames.splice(0, frames.length, ...project.frames.map((image, index) => {
         const metadata = project.frameData?.[index] || {};
         const frame = { image, name: typeof metadata.name === "string" ? metadata.name : `Frame ${String(index + 1).padStart(2, "0")}`, duration: Number(metadata.duration) || 1000 / (Number(project.fps) || 12), group: typeof metadata.group === "string" ? metadata.group : "", tag: typeof metadata.tag === "string" ? metadata.tag : "", history: [], historyIndex: -1 };
@@ -1116,6 +1748,8 @@
       hand: () => setTool("hand"),
       "add-frame": () => document.querySelector("#add-frame").click(),
       play: () => playing ? pause() : play(),
+      "draw-lock": () => setDrawLock(!drawLock),
+      settings: () => document.querySelector("#settings-dialog").showModal(),
       fit: fitCanvasToScreen,
       export: () => document.querySelector("#export-project").click(),
       shortcuts: () => document.querySelector("#shortcuts-dialog").showModal()
@@ -1171,6 +1805,8 @@
       event.preventDefault();
       if (playing) pause();
       else play();
+    } else if (event.key.toLowerCase() === String(preferences.drawShortcut || "d").toLowerCase()) {
+      setDrawLock(!drawLock);
     } else if (event.key.toLowerCase() === "b") setTool("brush");
     else if (event.key.toLowerCase() === "p") setTool("pencil");
     else if (event.key.toLowerCase() === "e") setTool("eraser");
