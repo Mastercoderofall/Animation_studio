@@ -1,7 +1,6 @@
 # Animatix Studio
 
-A lightweight, browser-based frame-by-frame animation editor.Projects are stored in the current session until exported. 
-SO MAKE SURE TO EXPORT THEM!!!
+A lightweight, browser-based frame-by-frame animation editor. Projects are autosaved to Supabase; export a copy for a portable backup.
 
 ## Features
 

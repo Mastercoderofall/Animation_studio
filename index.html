@@ -9,6 +9,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+  <script src="config.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -24,7 +26,7 @@
         <button class="icon-button rename-button" id="rename-project" aria-label="Rename project" title="Rename project">✎</button>
       </div>
       <div class="top-actions">
-        <span class="save-status" id="save-status"><span class="save-dot"></span><span id="save-status-label">Session project</span></span>
+        <span class="save-status" id="save-status"><span class="save-dot"></span><span id="save-status-label">Connecting to Supabase…</span></span>
         <button class="icon-button header-icon" id="help-button" aria-label="Getting started" title="Getting started">?</button>
         <button class="icon-button header-icon" id="settings-button" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.6 2.8-.2-.1a1.7 1.7 0 0 0-1.8.2l-.2.1h-3.2l-.1-.2a1.7 1.7 0 0 0-1.5-1.1h-.3l-2.8-1.6.1-.2a1.7 1.7 0 0 0-.2-1.8l-.1-.2v-3.2l.2-.1a1.7 1.7 0 0 0 1.1-1.5v-.3l1.6-2.8.2.1a1.7 1.7 0 0 0 1.8-.2l.2-.1h3.2l.1.2a1.7 1.7 0 0 0 1.5 1.1h.3l2.8 1.6-.1.2a1.7 1.7 0 0 0 .2 1.8l.1.2v3.2z"/></svg></button>
         <button class="icon-button header-icon" id="notifications-button" aria-label="Notifications" title="Notifications">♧</button>

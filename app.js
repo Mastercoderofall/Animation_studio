@@ -1,11 +1,21 @@
-(() => {
+(async () => {
   "use strict";
 
   let WIDTH = 960;
   let HEIGHT = 540;
   const MAX_HISTORY = 40;
   const AUTOSAVE_KEY = "animatix-studio-autosave-v1";
+  const PROJECT_ID_KEY = "animatix-studio-project-id-v1";
+  const PROJECTS_TABLE = "animation_projects";
   const PREFERENCES_KEY = "animatix-studio-preferences-v1";
+  const config = window.APP_CONFIG || {};
+  const supabaseUrl = config.SUPABASE_URL || config.supabaseUrl;
+  const publishableKey = config.PUBLISHABLE_KEY || config.publishableKey;
+  let supabaseClient = null;
+  let autosaveReady = false;
+  let autosaveLoadError = null;
+  let restoredFromLegacy = false;
+  const projectId = getProjectId();
   const PREFERENCES_DEFAULTS = {
     autoSave: true, theme: "dark", showGrid: true, snapToGrid: false, canvasSize: "960x540",
     language: "en", drawLock: false, cursorPreview: true, pressure: false, restoreTool: false,
@@ -39,7 +49,7 @@
   const brushSizeInput = document.querySelector("#brush-size");
   const brushColorInput = document.querySelector("#brush-color");
   const fpsInput = document.querySelector("#fps-input");
-  const restoredProject = readAutosave();
+  const restoredProject = await readAutosave();
   const savedCanvasSize = typeof preferences.canvasSize === "string" ? preferences.canvasSize.split("x").map(Number) : [];
   WIDTH = Number(restoredProject?.width) || savedCanvasSize[0] || WIDTH;
   HEIGHT = Number(restoredProject?.height) || savedCanvasSize[1] || HEIGHT;
@@ -100,7 +110,13 @@
   if (restoredProject) {
     document.querySelector("#project-name").textContent = restoredProject.name || "Untitled animation";
     fpsInput.value = String(Math.max(1, Math.min(24, Number(restoredProject.fps) || 12)));
-    document.querySelector("#save-status-label").textContent = "Restored local draft";
+    document.querySelector("#save-status-label").textContent = autosaveLoadError
+      ? "Restored local backup"
+      : (restoredFromLegacy ? "Restored migrated draft" : "Restored from Supabase");
+  } else if (autosaveLoadError) {
+    document.querySelector("#save-status-label").textContent = "Supabase unavailable";
+  } else {
+    document.querySelector("#save-status-label").textContent = "No saved project";
   }
   document.querySelector("#fps-input").value = String(Math.max(1, Math.min(24, Number(restoredProject?.fps) || Number(preferences.fps) || 12)));
   document.querySelector("#brush-smoothing").value = String(preferences.smoothing);
@@ -204,20 +220,67 @@
     frame.historyIndex = frame.history.length - 1;
   }
 
-  function readAutosave() {
+  function getProjectId() {
+    let id = localStorage.getItem(PROJECT_ID_KEY);
+    if (!id) {
+      id = window.crypto?.randomUUID?.() || `animatix-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      localStorage.setItem(PROJECT_ID_KEY, id);
+    }
+    return id;
+  }
+
+  function isValidProject(project) {
+    return Boolean(project && project.format === "animatix-studio" && project.version === 1 &&
+      Array.isArray(project.frames) && project.frames.length > 0 && project.frames.length <= 500 &&
+      project.frames.every((image) => image === null ||
+        (typeof image === "string" && image.startsWith("data:image/png;base64,"))));
+  }
+
+  function readLegacyAutosave() {
     try {
       const value = localStorage.getItem(AUTOSAVE_KEY);
       if (!value) return null;
       const project = JSON.parse(value);
-      if (project.format !== "animatix-studio" || project.version !== 1 || !Array.isArray(project.frames) ||
-          !project.frames.length || project.frames.length > 500 ||
-          project.frames.some((image) => image !== null && (typeof image !== "string" || !image.startsWith("data:image/png;base64,")))) {
-        return null;
-      }
-      return project;
+      return isValidProject(project) ? project : null;
     } catch (error) {
-      console.warn("Could not restore the local Animatix draft.", error);
+      console.warn("Could not read the previous local Animatix draft.", error);
       return null;
+    }
+  }
+
+  async function readAutosave() {
+    try {
+      if (!supabaseClient) {
+        if (!window.supabase?.createClient || !supabaseUrl || !publishableKey) {
+          throw new Error("Supabase configuration or client library is missing.");
+        }
+        supabaseClient = window.supabase.createClient(supabaseUrl, publishableKey);
+      }
+      const { data, error } = await supabaseClient
+        .from(PROJECTS_TABLE)
+        .select("project")
+        .eq("id", projectId)
+        .maybeSingle();
+      if (error) throw error;
+      autosaveReady = true;
+      if (data) {
+        if (!isValidProject(data.project)) throw new Error("The saved project in Supabase has an invalid format.");
+        return data.project;
+      }
+
+      const legacyProject = readLegacyAutosave();
+      if (!legacyProject) return null;
+      const { error: migrationError } = await supabaseClient
+        .from(PROJECTS_TABLE)
+        .upsert({ id: projectId, project: legacyProject, updated_at: new Date().toISOString() }, { onConflict: "id" });
+      if (migrationError) throw migrationError;
+      restoredFromLegacy = true;
+      return legacyProject;
+    } catch (error) {
+      autosaveReady = false;
+      autosaveLoadError = error;
+      console.error("Could not load the Animatix project from Supabase.", error);
+      return readLegacyAutosave();
     }
   }
 
@@ -228,11 +291,16 @@
     }
     const status = document.querySelector("#save-status");
     if (!status) return;
+    if (!autosaveReady) {
+      status.classList.remove("saving", "saved");
+      document.querySelector("#save-status-label").textContent = "Supabase unavailable";
+      return;
+    }
     status.classList.remove("saved");
     status.classList.add("saving");
     document.querySelector("#save-status-label").textContent = "Saving…";
     window.clearTimeout(autosaveTimer);
-    autosaveTimer = window.setTimeout(() => {
+    autosaveTimer = window.setTimeout(async () => {
       if (!preferences.autoSave) return;
       try {
         const project = {
@@ -245,15 +313,18 @@
           frames: frames.map((frame) => frame.image),
           frameData: frames.map(({ name, duration, group, tag }) => ({ name, duration, group, tag }))
         };
-        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(project));
+        const { error } = await supabaseClient
+          .from(PROJECTS_TABLE)
+          .upsert({ id: projectId, project, updated_at: new Date().toISOString() }, { onConflict: "id" });
+        if (error) throw error;
         status.classList.remove("saving");
         status.classList.add("saved");
-        document.querySelector("#save-status-label").textContent = "Saved locally";
+        document.querySelector("#save-status-label").textContent = "Saved to Supabase";
       } catch (error) {
         status.classList.remove("saving", "saved");
-        document.querySelector("#save-status-label").textContent = "Export to save";
-        showToast("Local save failed. Export your project to keep a copy.");
-        console.error("Could not save the local Animatix draft.", error);
+        document.querySelector("#save-status-label").textContent = "Supabase save failed";
+        showToast("Supabase save failed. Export your project to keep a copy.");
+        console.error("Could not save the Animatix project to Supabase.", error);
       }
     }, 350);
   }
@@ -1818,4 +1889,5 @@
     else if (event.key === "-") setZoom(zoom / 1.15);
     else if (event.key === "?") document.querySelector("#shortcuts-dialog").showModal();
   });
+  if (autosaveLoadError) showToast("Could not connect to Supabase. Check the connection and table setup.");
 })();

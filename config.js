@@ -1,0 +1,1 @@
+window.APP_CONFIG = {"supabaseUrl": "https://wyymhhbevyfgbixwpmdh.supabase.co", "publishableKey": "sb_publishable_XGq0VhQAWH3jbzzK9vCNfQ_Z98bQVgI"};
