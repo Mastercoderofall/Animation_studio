@@ -30,7 +30,7 @@
         <button class="icon-button header-icon" id="help-button" aria-label="Getting started" title="Getting started">?</button>
         <button class="icon-button header-icon" id="settings-button" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.6 2.8-.2-.1a1.7 1.7 0 0 0-1.8.2l-.2.1h-3.2l-.1-.2a1.7 1.7 0 0 0-1.5-1.1h-.3l-2.8-1.6.1-.2a1.7 1.7 0 0 0-.2-1.8l-.1-.2v-3.2l.2-.1a1.7 1.7 0 0 0 1.1-1.5v-.3l1.6-2.8.2.1a1.7 1.7 0 0 0 1.8-.2l.2-.1h3.2l.1.2a1.7 1.7 0 0 0 1.5 1.1h.3l2.8 1.6-.1.2a1.7 1.7 0 0 0 .2 1.8l.1.2v3.2z"/></svg></button>
         <button class="icon-button header-icon" id="notifications-button" aria-label="Notifications" title="Notifications">♧</button>
-        <span class="profile-avatar" aria-label="Artist profile" title="Artist profile">A</span>
+        <button class="profile-avatar" id="profile-button" aria-label="Sign in to your account" title="Sign in">A</button>
         <button class="button button-quiet" id="import-project" title="Open an Animatix project">Open project</button>
         <input id="project-file" type="file" accept=".animatix,.json,application/json" hidden>
         <button class="button button-primary" id="export-project"><span aria-hidden="true">↗</span> Export project</button>
@@ -297,6 +297,23 @@
         </section>
       </div>
       <p class="settings-note">Hardware acceleration is browser-managed; this preference enables or releases the canvas compositor layer. Canvas grid and snap use a 24 px spacing.</p>
+    </dialog>
+    <dialog id="auth-dialog" class="auth-dialog">
+      <div class="dialog-heading">
+        <div><strong id="auth-title">Sign in</strong><small id="auth-subtitle">Save projects and settings to your account</small></div>
+        <button id="close-auth" class="mini-button" aria-label="Close">×</button>
+      </div>
+      <div class="auth-tabs" role="tablist" aria-label="Account action">
+        <button id="auth-signin-tab" class="active" type="button" role="tab">Sign in</button>
+        <button id="auth-signup-tab" type="button" role="tab">Create account</button>
+      </div>
+      <form id="auth-form" class="auth-form">
+        <label>Email<input id="auth-email" type="email" autocomplete="email" required></label>
+        <label>Password<input id="auth-password" type="password" autocomplete="current-password" minlength="6" required></label>
+        <p id="auth-message" class="auth-message" role="status"></p>
+        <button id="auth-submit" class="button button-primary" type="submit">Sign in</button>
+        <button id="auth-signout" class="button button-quiet auth-signout" type="button" hidden>Sign out</button>
+      </form>
     </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </div>

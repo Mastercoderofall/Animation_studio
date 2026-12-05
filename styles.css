@@ -340,12 +340,15 @@ button:focus-visible, select:focus-visible, input:focus-visible, [contenteditabl
   height: 28px;
   display: grid;
   place-items: center;
+  flex: 0 0 28px;
+  padding: 0;
   border: 1px solid #d5b9ff66;
   border-radius: 50%;
   color: #f5ebff;
   background: linear-gradient(145deg, #9160bc, #55426e);
   font-size: 11px;
   font-weight: 700;
+  cursor: pointer;
 }
 .button { height: 33px; border-radius: 8px; font-size: 10px; }
 .button-quiet { border-color: #393842; color: #dedbe5; background: #25242c; }
@@ -785,6 +788,31 @@ button:focus-visible, select:focus-visible, input:focus-visible, [contenteditabl
 .light-mode .timeline-view-switch,.light-mode .time-ruler,.light-mode .fps-control input,.light-mode .zoom-select { color: #393542; background-color: #eeedf2; }
 .light-mode .time-ruler-tick > span,.light-mode .time-frame-number { color: #484451; }
 .light-mode .frame-count,.light-mode .button-quiet { color: #514d5a; background: #eeedf2; border-color: #d3d0db; }
+
+.auth-dialog {
+  width: min(390px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid #494552;
+  border-radius: 14px;
+  color: #eeeaf4;
+  background: #201f27f5;
+  box-shadow: 0 22px 80px #000a;
+  backdrop-filter: blur(18px);
+}
+.auth-dialog::backdrop { background: #08080cc9; backdrop-filter: blur(5px); }
+.auth-dialog .dialog-heading > div { display: grid; gap: 4px; }
+.auth-dialog .dialog-heading strong { color: #f1ecf8; font: 600 16px "Space Grotesk", sans-serif; }
+.auth-dialog .dialog-heading small { color: #9994a2; font-size: 10px; }
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 14px; padding: 3px; border-radius: 8px; background: #17161d; }
+.auth-tabs button { height: 31px; border: 0; border-radius: 6px; color: #918c9b; background: transparent; font-size: 10px; cursor: pointer; }
+.auth-tabs button.active { color: #f1edf6; background: #34313d; }
+.auth-form { display: grid; gap: 10px; }
+.auth-form label { display: grid; gap: 6px; color: #aaa5b3; font-size: 10px; }
+.auth-form input { height: 38px; padding: 0 11px; border: 1px solid #3d3947; border-radius: 8px; outline: 0; color: #efebf5; background: #292730; }
+.auth-form input:focus { border-color: #ad85d8; box-shadow: 0 0 0 3px #ad85d817; }
+.auth-message { min-height: 16px; margin: 0; color: #c4bdce; font-size: 10px; line-height: 1.5; }
+.auth-form .button { width: 100%; justify-content: center; }
+.auth-form .auth-signout { margin-top: 2px; }
 .show-grid .canvas-stage { background-image: radial-gradient(#ffffff0b .75px, transparent .75px); }
 .show-grid.light-mode .canvas-stage { background-image: radial-gradient(#29263312 .7px, transparent .7px); }
 body:not(.show-grid) .canvas-stage { background-image: none; }

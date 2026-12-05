@@ -12,6 +12,7 @@
   const supabaseUrl = config.SUPABASE_URL || config.supabaseUrl;
   const publishableKey = config.PUBLISHABLE_KEY || config.publishableKey;
   let supabaseClient = null;
+  let currentUser = null;
   let autosaveReady = false;
   let autosaveLoadError = null;
   let restoredFromLegacy = false;
@@ -115,6 +116,8 @@
       : (restoredFromLegacy ? "Restored migrated draft" : "Restored from Supabase");
   } else if (autosaveLoadError) {
     document.querySelector("#save-status-label").textContent = "Supabase unavailable";
+  } else if (!currentUser) {
+    document.querySelector("#save-status-label").textContent = "Sign in to save";
   } else {
     document.querySelector("#save-status-label").textContent = "No saved project";
   }
@@ -154,7 +157,93 @@
       console.error("Could not save Animatix preferences.", error);
       showToast("Settings could not be saved in this browser.");
     }
+    if (supabaseClient && currentUser) {
+      supabaseClient
+        .from("user_settings")
+        .upsert({
+          user_id: currentUser.id,
+          preferences,
+          updated_at: new Date().toISOString()
+        }, { onConflict: "user_id" })
+        .then(({ error }) => {
+          if (error) console.error("Could not save Animatix preferences to Supabase.", error);
+        });
+    }
   }
+
+  function updateProfileButton() {
+    const button = document.querySelector("#profile-button");
+    if (!button) return;
+    if (currentUser) {
+      const name = currentUser.user_metadata?.display_name || currentUser.email || "A";
+      button.textContent = name.trim().charAt(0).toUpperCase();
+      button.title = currentUser.email || "Account";
+      button.setAttribute("aria-label", `Account: ${currentUser.email || "signed in"}`);
+    } else {
+      button.textContent = "A";
+      button.title = "Sign in";
+      button.setAttribute("aria-label", "Sign in to your account");
+    }
+  }
+
+  let authMode = "signin";
+
+  function setAuthMode(mode) {
+    authMode = mode;
+    const isSignUp = mode === "signup";
+    document.querySelector("#auth-signin-tab").classList.toggle("active", !isSignUp);
+    document.querySelector("#auth-signup-tab").classList.toggle("active", isSignUp);
+    document.querySelector("#auth-title").textContent = isSignUp ? "Create account" : (currentUser ? "Your account" : "Sign in");
+    document.querySelector("#auth-submit").textContent = isSignUp ? "Create account" : "Sign in";
+    document.querySelector("#auth-password").autocomplete = isSignUp ? "new-password" : "current-password";
+    document.querySelector("#auth-signout").hidden = !currentUser;
+  }
+
+  document.querySelector("#profile-button").addEventListener("click", () => {
+    setAuthMode(currentUser ? "signin" : "signin");
+    document.querySelector("#auth-message").textContent = currentUser
+      ? `Signed in as ${currentUser.email || "your account"}`
+      : "";
+    document.querySelector("#auth-dialog").showModal();
+  });
+  document.querySelector("#close-auth").addEventListener("click", () => document.querySelector("#auth-dialog").close());
+  document.querySelector("#auth-signin-tab").addEventListener("click", () => setAuthMode("signin"));
+  document.querySelector("#auth-signup-tab").addEventListener("click", () => setAuthMode("signup"));
+  document.querySelector("#auth-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const email = document.querySelector("#auth-email").value.trim();
+    const password = document.querySelector("#auth-password").value;
+    const message = document.querySelector("#auth-message");
+    const submit = document.querySelector("#auth-submit");
+    submit.disabled = true;
+    message.textContent = "Please wait…";
+
+    try {
+      if (authMode === "signup") {
+        const { data, error } = await supabaseClient.auth.signUp({ email, password });
+        if (error) throw error;
+        if (!data.session) {
+          message.textContent = "Check your email to confirm your account.";
+          return;
+        }
+      } else {
+        const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+      }
+      document.querySelector("#auth-dialog").close();
+      window.location.reload();
+    } catch (error) {
+      message.textContent = error.message || "Authentication failed.";
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  document.querySelector("#auth-signout").addEventListener("click", async () => {
+    await supabaseClient.auth.signOut();
+    document.querySelector("#auth-dialog").close();
+    window.location.reload();
+  });
+  updateProfileButton();
 
   function applyPreferencesToControls() {
     const values = {
@@ -256,6 +345,25 @@
         }
         supabaseClient = window.supabase.createClient(supabaseUrl, publishableKey);
       }
+      const { data: sessionData, error: sessionError } = await supabaseClient.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData.session) {
+        autosaveReady = false;
+        currentUser = null;
+        document.querySelector("#save-status-label").textContent = "Sign in to save";
+        return readLegacyAutosave();
+      }
+      currentUser = sessionData.session.user;
+
+      const { data: settingsRow, error: settingsError } = await supabaseClient
+        .from("user_settings")
+        .select("preferences")
+        .eq("user_id", currentUser.id)
+        .maybeSingle();
+      if (settingsError) throw settingsError;
+      if (settingsRow?.preferences) Object.assign(preferences, settingsRow.preferences);
+      updateProfileButton();
+
       const { data, error } = await supabaseClient
         .from(PROJECTS_TABLE)
         .select("project")
@@ -272,7 +380,7 @@
       if (!legacyProject) return null;
       const { error: migrationError } = await supabaseClient
         .from(PROJECTS_TABLE)
-        .upsert({ id: projectId, project: legacyProject, updated_at: new Date().toISOString() }, { onConflict: "id" });
+        .upsert({ id: projectId, user_id: currentUser.id, project: legacyProject, updated_at: new Date().toISOString() }, { onConflict: "id" });
       if (migrationError) throw migrationError;
       restoredFromLegacy = true;
       return legacyProject;
@@ -302,6 +410,10 @@
     window.clearTimeout(autosaveTimer);
     autosaveTimer = window.setTimeout(async () => {
       if (!preferences.autoSave) return;
+      if (!currentUser) {
+        document.querySelector("#save-status-label").textContent = "Sign in to save";
+        return;
+      }
       try {
         const project = {
           format: "animatix-studio",
@@ -315,7 +427,7 @@
         };
         const { error } = await supabaseClient
           .from(PROJECTS_TABLE)
-          .upsert({ id: projectId, project, updated_at: new Date().toISOString() }, { onConflict: "id" });
+          .upsert({ id: projectId, user_id: currentUser.id, project, updated_at: new Date().toISOString() }, { onConflict: "id" });
         if (error) throw error;
         status.classList.remove("saving");
         status.classList.add("saved");
