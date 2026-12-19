@@ -325,12 +325,25 @@
         (typeof image === "string" && image.startsWith("data:image/png;base64,"))));
   }
 
-  function readLegacyAutosave() {
+  async function validateProjectImages(project) {
+    for (const [index, image] of project.frames.entries()) {
+      if (!image) continue;
+      try {
+        await loadImage(image);
+      } catch {
+        throw new Error(`Frame ${index + 1} contains an invalid image.`);
+      }
+    }
+  }
+
+  async function readLegacyAutosave() {
     try {
       const value = localStorage.getItem(AUTOSAVE_KEY);
       if (!value) return null;
       const project = JSON.parse(value);
-      return isValidProject(project) ? project : null;
+      if (!isValidProject(project)) return null;
+      await validateProjectImages(project);
+      return project;
     } catch (error) {
       console.warn("Could not read the previous local Animatix draft.", error);
       return null;
@@ -351,7 +364,7 @@
         autosaveReady = false;
         currentUser = null;
         document.querySelector("#save-status-label").textContent = "Sign in to save";
-        return readLegacyAutosave();
+        return await readLegacyAutosave();
       }
       currentUser = sessionData.session.user;
 
@@ -373,10 +386,11 @@
       autosaveReady = true;
       if (data) {
         if (!isValidProject(data.project)) throw new Error("The saved project in Supabase has an invalid format.");
+        await validateProjectImages(data.project);
         return data.project;
       }
 
-      const legacyProject = readLegacyAutosave();
+      const legacyProject = await readLegacyAutosave();
       if (!legacyProject) return null;
       const { error: migrationError } = await supabaseClient
         .from(PROJECTS_TABLE)
@@ -388,7 +402,7 @@
       autosaveReady = false;
       autosaveLoadError = error;
       console.error("Could not load the Animatix project from Supabase.", error);
-      return readLegacyAutosave();
+      return await readLegacyAutosave();
     }
   }
 
@@ -634,7 +648,7 @@
   timeViewContent.addEventListener("pointerdown", (event) => {
     if (event.target.closest(".time-frame-edge")) return;
     if (playing) {
-      window.clearTimeout(playbackTimer);
+      window.cancelAnimationFrame(playbackTimer);
       playbackTimer = null;
       setPlaybackState(false);
     }
@@ -1251,6 +1265,7 @@
         persistPreferences();
       } else if (inputSelector === "#onion-next") {
         preferences.onionFuture = value;
+        document.querySelector("#setting-onion-future").value = String(value);
         persistPreferences();
       }
     });
@@ -1600,39 +1615,107 @@
     if (playing) document.querySelector("#brush-cursor").style.display = "none";
     else refreshBrushCursor();
   }
+
+  function renderPlaybackFrame(index, image, renderVersion) {
+    if (!playing || renderVersion !== activeRenderVersion) return;
+    const frame = frames[index];
+    selectedFrames = new Set([index]);
+    drawingContext.clearRect(0, 0, WIDTH, HEIGHT);
+    if (image) drawingContext.drawImage(image, 0, 0, WIDTH, HEIGHT);
+    hint.classList.toggle("hidden", Boolean(frame.image));
+    document.querySelector("#canvas-frame-label").textContent = frame.name.toUpperCase();
+    document.querySelector("#undo-button").disabled = frame.historyIndex <= 0;
+    document.querySelector("#redo-button").disabled = frame.historyIndex >= frame.history.length - 1;
+    track.querySelectorAll(".frame-card").forEach((card, cardIndex) => {
+      card.classList.toggle("selected", cardIndex === index);
+      card.classList.toggle("multi-selected", cardIndex === index);
+      card.setAttribute("aria-pressed", String(cardIndex === index));
+    });
+    timeTrack.querySelectorAll(".time-frame").forEach((segment, segmentIndex) => {
+      segment.classList.toggle("selected", segmentIndex === index);
+    });
+    updatePlayheadPosition();
+  }
+
   function play() {
     if (playing || frames.length < 2) return;
     playheadOffset = null;
     updatePlayheadPosition();
     if (!loopPlayback && activeFrame === frames.length - 1) {
       activeFrame = 0;
-      renderActiveFrame();
     }
     setPlaybackState(true);
+    onionContext.clearRect(0, 0, WIDTH, HEIGHT);
+    const renderVersion = ++activeRenderVersion;
+    const imageCache = new Map();
+    const getFrameImage = (index) => {
+      const source = frames[index]?.image;
+      if (!source) return Promise.resolve(null);
+      let imagePromise = imageCache.get(source);
+      if (!imagePromise) {
+        imagePromise = loadImage(source);
+        imagePromise.catch(() => {});
+        imageCache.set(source, imagePromise);
+        if (imageCache.size > 4) imageCache.delete(imageCache.keys().next().value);
+      }
+      return imagePromise;
+    };
+    const preloadNextFrame = (index) => {
+      const nextIndex = index === frames.length - 1 ? (loopPlayback ? 0 : -1) : index + 1;
+      if (nextIndex >= 0) getFrameImage(nextIndex).catch(() => {});
+    };
+    const frameDuration = (index) => frames[index].duration || 1000 / Number(fpsInput.value);
     let index = activeFrame;
-    const advance = () => {
-      if (!playing) return;
-      if (index === frames.length - 1) {
-        if (!loopPlayback) {
-          activeFrame = frames.length - 1;
-          playbackTimer = null;
-          setPlaybackState(false);
-          renderActiveFrame();
+    let nextFrameAt;
+    const stopPlaybackOnError = (error) => {
+      console.error("Could not render an animation frame during playback.", error);
+      showError(error);
+      pause();
+    };
+    const advance = async (timestamp) => {
+      if (!playing || renderVersion !== activeRenderVersion) return;
+      if (timestamp >= nextFrameAt) {
+        let nextIndex = index;
+        while (timestamp >= nextFrameAt) {
+          if (nextIndex === frames.length - 1) {
+            if (!loopPlayback) {
+              activeFrame = frames.length - 1;
+              playbackTimer = null;
+              setPlaybackState(false);
+              renderActiveFrame();
+              return;
+            }
+            nextIndex = 0;
+          } else {
+            nextIndex += 1;
+          }
+          nextFrameAt += frameDuration(nextIndex);
+        }
+        index = nextIndex;
+        activeFrame = index;
+        try {
+          const image = await getFrameImage(index);
+          if (!playing || renderVersion !== activeRenderVersion) return;
+          renderPlaybackFrame(index, image, renderVersion);
+          preloadNextFrame(index);
+        } catch (error) {
+          stopPlaybackOnError(error);
           return;
         }
-        index = 0;
-      } else {
-        index += 1;
       }
-      activeFrame = index;
-      renderActiveFrame();
-      playbackTimer = window.setTimeout(advance, frames[index].duration || 1000 / Number(fpsInput.value));
+      playbackTimer = window.requestAnimationFrame(advance);
     };
-    playbackTimer = window.setTimeout(advance, frames[index].duration || 1000 / Number(fpsInput.value));
+    getFrameImage(index).then((image) => {
+      if (!playing || renderVersion !== activeRenderVersion) return;
+      renderPlaybackFrame(index, image, renderVersion);
+      preloadNextFrame(index);
+      nextFrameAt = performance.now() + frameDuration(index);
+      playbackTimer = window.requestAnimationFrame(advance);
+    }).catch(stopPlaybackOnError);
   }
   function pause() {
     if (!playing) return;
-    window.clearTimeout(playbackTimer);
+    window.cancelAnimationFrame(playbackTimer);
     playbackTimer = null;
     setPlaybackState(false);
     renderActiveFrame();
@@ -1862,17 +1945,17 @@
     if (!file) return;
     try {
       const project = JSON.parse(await file.text());
-      if (project.format !== "animatix-studio" || project.version !== 1 || !Array.isArray(project.frames) ||
-          !project.frames.length || project.frames.some((frame) => frame !== null && (typeof frame !== "string" || !frame.startsWith("data:image/png;base64,")))) {
+      if (!isValidProject(project)) {
         throw new Error("This is not a valid Animatix Studio project.");
       }
-      if (project.frames.length > 500) throw new Error("Projects can contain up to 500 frames.");
-      pause();
-      const importedWidth = Number(project.width) || WIDTH;
-      const importedHeight = Number(project.height) || HEIGHT;
-      if (importedWidth < 1 || importedHeight < 1 || importedWidth > 4096 || importedHeight > 4096) {
+      await validateProjectImages(project);
+      const importedWidth = project.width == null ? WIDTH : Number(project.width);
+      const importedHeight = project.height == null ? HEIGHT : Number(project.height);
+      if (!Number.isInteger(importedWidth) || !Number.isInteger(importedHeight) ||
+          importedWidth < 1 || importedHeight < 1 || importedWidth > 4096 || importedHeight > 4096) {
         throw new Error("Project canvas dimensions must be between 1 and 4096 pixels.");
       }
+      pause();
       await resizeCanvas(importedWidth, importedHeight);
       frames.splice(0, frames.length, ...project.frames.map((image, index) => {
         const metadata = project.frameData?.[index] || {};
